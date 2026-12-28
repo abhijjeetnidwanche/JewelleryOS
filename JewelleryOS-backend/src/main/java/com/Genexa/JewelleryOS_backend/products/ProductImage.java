@@ -45,6 +45,9 @@ public class ProductImage {
     @Column(name = "sha256_checksum", nullable = false, length = 64)
     private String sha256Checksum;
 
+    @Column(name = "media_type", nullable = false, length = 20)
+    private String mediaType = "image";
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 

@@ -35,6 +35,49 @@ public class Product {
     @Column(length = 80)
     private String category;
 
+    @Column(length = 120)
+    private String collection;
+
+    @Column(columnDefinition = "TEXT")
+    private String description;
+
+    @Column(length = 200)
+    private String material;
+
+    @Column(length = 200)
+    private String gemstone;
+
+    @Column(name = "measurements_json", nullable = false, columnDefinition = "TEXT")
+    private String measurementsJson = "[]";
+
+    @Column(length = 200)
+    private String color;
+
+    @Column(name = "product_details_description", columnDefinition = "TEXT")
+    private String productDetailsDescription;
+
+    @Column(name = "highlights_json", nullable = false, columnDefinition = "TEXT")
+    private String highlightsJson = "[]";
+
+    @Column(name = "selling_price", precision = 14, scale = 2)
+    private BigDecimal sellingPrice;
+
+    @Column(name = "compare_price", precision = 14, scale = 2)
+    private BigDecimal comparePrice;
+
+    @Column(nullable = false, length = 30)
+    private String availability = "In Stock";
+
+    @Column(name = "restock_date", length = 20)
+    private String restockDate;
+
+    @Column(length = 500)
+    private String tags;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private ProductStatus status = ProductStatus.PUBLISHED;
+
     @Column(name = "metal_type", nullable = false, length = 20)
     private String metalType;
 

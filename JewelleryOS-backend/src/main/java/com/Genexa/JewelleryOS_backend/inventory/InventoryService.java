@@ -7,6 +7,7 @@ import com.Genexa.JewelleryOS_backend.organization.Organization;
 import com.Genexa.JewelleryOS_backend.organization.OrganizationRepository;
 import com.Genexa.JewelleryOS_backend.products.Product;
 import com.Genexa.JewelleryOS_backend.products.ProductRepository;
+import com.Genexa.JewelleryOS_backend.products.ProductStatus;
 import com.Genexa.JewelleryOS_backend.sales.BillingCalculationService;
 import com.Genexa.JewelleryOS_backend.sales.BillingCalculationService.LineCalculation;
 import com.Genexa.JewelleryOS_backend.security.TenantPrincipal;
@@ -44,6 +45,7 @@ public class InventoryService {
         return productRepository
             .findByOrganizationIdAndBranchIdAndActiveTrueOrderBySkuAsc(principal.organizationId(), principal.branchId())
             .stream()
+            .filter(p -> p.getStatus() != ProductStatus.DRAFT && p.getStatus() != ProductStatus.ARCHIVED)
             .map(p -> toDto(p, rates, org.getGstRatePct()))
             .toList();
     }
@@ -60,6 +62,7 @@ public class InventoryService {
         return productRepository
             .search(principal.organizationId(), principal.branchId(), q)
             .stream()
+            .filter(p -> p.getStatus() != ProductStatus.DRAFT && p.getStatus() != ProductStatus.ARCHIVED)
             .map(p -> toDto(p, rates, org.getGstRatePct()))
             .toList();
     }

@@ -5,8 +5,7 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * Integration contract for synchronizing JewelleryOS products, images, and removals with Firqui Jewels.
- * Concrete transport endpoints are intentionally NOT guessed until Firqui backend files are inspected.
+ * Integration contract for synchronizing JewelleryOS products, images, videos, and removals with Firqui Jewels.
  */
 public interface FirquiProductSyncClient {
 
@@ -28,8 +27,51 @@ public interface FirquiProductSyncClient {
         Integer availableQty,
         boolean visibleOnStorefront,
         ProductImageDto mainImage,
-        List<ProductImageDto> referenceImages
-    ) {}
+        List<ProductImageDto> referenceImages,
+        String collection,
+        String description,
+        String material,
+        String gemstone,
+        List<String> measurement,
+        String color,
+        String productDetailsDescription,
+        List<String> productDetailsHighlights,
+        BigDecimal comparePrice,
+        String availability,
+        String restockDate,
+        String tags,
+        ProductStatus status,
+        List<ProductImageDto> videos
+    ) {
+        public FirquiProductSyncPayload(
+            Long jewelleryOsProductId,
+            String sku,
+            String existingFirquiProductId,
+            String name,
+            String category,
+            String metalType,
+            String purityCode,
+            BigDecimal grossWeight,
+            BigDecimal stoneWeight,
+            BigDecimal netWeight,
+            BigDecimal makingChargePerGram,
+            BigDecimal wastagePercent,
+            BigDecimal stoneCharges,
+            BigDecimal sellingPrice,
+            Integer availableQty,
+            boolean visibleOnStorefront,
+            ProductImageDto mainImage,
+            List<ProductImageDto> referenceImages
+        ) {
+            this(
+                jewelleryOsProductId, sku, existingFirquiProductId, name, category, metalType, purityCode,
+                grossWeight, stoneWeight, netWeight, makingChargePerGram, wastagePercent, stoneCharges,
+                sellingPrice, availableQty, visibleOnStorefront, mainImage, referenceImages,
+                null, null, null, null, List.of(), null, null, List.of(),
+                null, "In Stock", null, null, ProductStatus.PUBLISHED, List.of()
+            );
+        }
+    }
 
     record FirquiProductRemovalPayload(
         Long jewelleryOsProductId,

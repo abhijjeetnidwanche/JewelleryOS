@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -15,13 +16,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.Genexa.JewelleryOS_backend.common.BusinessException;
 import com.Genexa.JewelleryOS_backend.common.GlobalExceptionHandler;
+import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.CatalogOptionsDto;
 import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.ProductImageDto;
 import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.ProductManagementDto;
 import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.RemoveProductResponse;
+import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.SkuValidationResponse;
 import com.Genexa.JewelleryOS_backend.security.TenantPrincipal;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -166,6 +170,53 @@ class ProductControllerWebMvcTest {
         mockMvc.perform(delete("/api/products/10"))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("PRODUCT_ALREADY_REMOVED"));
+    }
+
+    @Test
+    void supportsSkuGenerationValidationCatalogOptionsStatusReorderAndPermanentDelete() throws Exception {
+        when(productService.generateNextSku(any())).thenReturn("JW-008");
+        when(productService.validateSku(any(), eq("JW-008"), eq(null)))
+            .thenReturn(new SkuValidationResponse("JW-008", true, true, "SKU JW-008 is valid and available."));
+        when(productService.getCatalogOptions(any()))
+            .thenReturn(new CatalogOptionsDto(List.of("Earrings", "Rings"), List.of("Pearls Gone Rogue")));
+
+        mockMvc.perform(get("/api/products/next-sku"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.sku").value("JW-008"));
+
+        mockMvc.perform(get("/api/products/validate-sku").param("sku", "JW-008"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.valid").value(true))
+            .andExpect(jsonPath("$.available").value(true));
+
+        mockMvc.perform(get("/api/products/catalog-options"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.categories[0]").value("Earrings"))
+            .andExpect(jsonPath("$.collections[0]").value("Pearls Gone Rogue"));
+
+        ProductManagementDto published = sampleDto(10L, "JW-008", FirquiSyncStatus.PENDING);
+        when(productService.changeStatus(any(), eq(10L), eq(ProductStatus.PUBLISHED))).thenReturn(published);
+        when(productService.getProduct(any(), eq(10L))).thenReturn(published);
+
+        mockMvc.perform(patch("/api/products/10/status")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"PUBLISHED\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.sku").value("JW-008"));
+        verify(firquiSyncService).trySync(1L, 10L);
+
+        when(productService.reorderMedia(any(), eq(10L), eq(List.of(20L, 19L)))).thenReturn(published);
+        mockMvc.perform(put("/api/products/10/media/reorder")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"mediaIds\":[20,19]}"))
+            .andExpect(status().isOk());
+
+        when(productService.deleteProductPermanently(any(), eq(10L)))
+            .thenReturn(Map.of("deleted", true, "id", 10L, "sku", "JW-008"));
+        mockMvc.perform(delete("/api/products/10/permanent"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.deleted").value(true))
+            .andExpect(jsonPath("$.sku").value("JW-008"));
     }
 
     private static ProductManagementDto sampleDto(Long id, String sku, FirquiSyncStatus status) {

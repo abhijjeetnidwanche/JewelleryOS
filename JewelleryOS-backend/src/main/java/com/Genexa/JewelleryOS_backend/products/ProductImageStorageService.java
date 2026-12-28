@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,13 +21,17 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class ProductImageStorageService {
 
-    public static final long MAX_FILE_SIZE_BYTES = 5L * 1024 * 1024; // 5 MB
+    public static final long MAX_FILE_SIZE_BYTES = 5L * 1024 * 1024; // 5 MB for images
+    public static final long MAX_VIDEO_SIZE_BYTES = 50L * 1024 * 1024; // 50 MB for videos
 
     private static final Map<String, String> MIME_TO_EXT = Map.of(
         "image/jpeg", "jpg",
         "image/jpg", "jpg",
         "image/png", "png",
-        "image/webp", "webp"
+        "image/webp", "webp",
+        "image/gif", "gif",
+        "video/mp4", "mp4",
+        "video/webm", "webm"
     );
 
     private final Path rootDir;
@@ -46,38 +51,60 @@ public class ProductImageStorageService {
         String storageKey,
         String originalFilename,
         String contentType,
+        String mediaType,
         long sizeBytes,
         String sha256Checksum
     ) {}
 
     public StoredImageFile store(Long organizationId, Long productId, MultipartFile file) {
+        return store(organizationId, productId, file, false);
+    }
+
+    public StoredImageFile store(Long organizationId, Long productId, MultipartFile file, boolean videoRequired) {
         if (file == null || file.isEmpty()) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "EMPTY_IMAGE", "Please select an image file to upload.");
+            throw new BusinessException(HttpStatus.BAD_REQUEST,
+                videoRequired ? "EMPTY_VIDEO" : "EMPTY_IMAGE",
+                videoRequired ? "Please select a video file to upload." : "Please select an image file to upload.");
         }
-        if (file.getSize() > MAX_FILE_SIZE_BYTES) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "IMAGE_TOO_LARGE",
-                "Image exceeds the maximum allowed size of 5 MB.");
+        long maxAllowed = videoRequired ? MAX_VIDEO_SIZE_BYTES : MAX_FILE_SIZE_BYTES;
+        if (file.getSize() > maxAllowed) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST,
+                videoRequired ? "VIDEO_TOO_LARGE" : "IMAGE_TOO_LARGE",
+                videoRequired ? "Video exceeds the maximum allowed size of 50 MB." : "Image exceeds the maximum allowed size of 5 MB.");
         }
 
         byte[] bytes;
         try {
             bytes = file.getBytes();
         } catch (IOException ex) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "IMAGE_READ_ERROR", "Could not read uploaded image.");
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "MEDIA_READ_ERROR", "Could not read uploaded media file.");
         }
 
         if (bytes.length == 0) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "EMPTY_IMAGE", "Uploaded image file is empty.");
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "EMPTY_MEDIA", "Uploaded media file is empty.");
         }
-        if (bytes.length > MAX_FILE_SIZE_BYTES) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "IMAGE_TOO_LARGE",
-                "Image exceeds the maximum allowed size of 5 MB.");
+        if (bytes.length > maxAllowed) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST,
+                videoRequired ? "VIDEO_TOO_LARGE" : "IMAGE_TOO_LARGE",
+                videoRequired ? "Video exceeds the maximum allowed size of 50 MB." : "Image exceeds the maximum allowed size of 5 MB.");
         }
 
-        String detectedMime = detectSupportedMime(bytes, file.getContentType());
+        String detectedMime = detectSupportedMime(bytes, file.getContentType(), file.getOriginalFilename());
         if (detectedMime == null) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "UNSUPPORTED_IMAGE_FORMAT",
-                "Unsupported image format. Only JPG, PNG, and WebP images are allowed.");
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "UNSUPPORTED_MEDIA_FORMAT",
+                videoRequired
+                    ? "Unsupported video format. Only MP4 and WebM videos are allowed."
+                    : "Unsupported image format. Only JPG, PNG, WebP, and GIF images are allowed.");
+        }
+
+        boolean isVideo = detectedMime.startsWith("video/");
+        if (videoRequired && !isVideo) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "VIDEO_REQUIRED",
+                "Please upload an MP4 or WebM video for a video slot.");
+        }
+        if (!videoRequired && isVideo) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "IMAGE_REQUIRED",
+                "Please upload a JPG, PNG, WebP, or GIF image for an image slot.");
         }
 
         String ext = MIME_TO_EXT.get(detectedMime);
@@ -89,23 +116,23 @@ public class ProductImageStorageService {
             Files.createDirectories(target.getParent());
             Files.write(target, bytes);
         } catch (IOException ex) {
-            throw new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "IMAGE_STORAGE_ERROR",
-                "Failed to persist image file to storage.");
+            throw new BusinessException(HttpStatus.INTERNAL_SERVER_ERROR, "MEDIA_STORAGE_ERROR",
+                "Failed to persist media file to storage.");
         }
 
         String originalName = sanitizeFilename(file.getOriginalFilename(), ext);
-        return new StoredImageFile(storageKey, originalName, detectedMime, bytes.length, checksum);
+        return new StoredImageFile(storageKey, originalName, detectedMime, isVideo ? "video" : "image", bytes.length, checksum);
     }
 
     public Resource loadAsResource(String storageKey) {
         Path file = resolveSafePath(storageKey);
         if (!Files.exists(file) || !Files.isReadable(file)) {
-            throw new ResourceNotFoundException("Product image file not found");
+            throw new ResourceNotFoundException("Product media file not found");
         }
         try {
             return new UrlResource(file.toUri());
         } catch (IOException ex) {
-            throw new ResourceNotFoundException("Product image file cannot be read");
+            throw new ResourceNotFoundException("Product media file cannot be read");
         }
     }
 
@@ -123,12 +150,12 @@ public class ProductImageStorageService {
     private Path resolveSafePath(String storageKey) {
         Path resolved = rootDir.resolve(storageKey).normalize();
         if (!resolved.startsWith(rootDir)) {
-            throw new BusinessException(HttpStatus.BAD_REQUEST, "INVALID_STORAGE_KEY", "Invalid image storage key.");
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "INVALID_STORAGE_KEY", "Invalid media storage key.");
         }
         return resolved;
     }
 
-    private static String detectSupportedMime(byte[] b, String declaredContentType) {
+    private static String detectSupportedMime(byte[] b, String declaredContentType, String originalFilename) {
         // JPEG: FF D8 FF
         if (b.length >= 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) {
             return "image/jpeg";
@@ -139,11 +166,33 @@ public class ProductImageStorageService {
             && b[4] == 0x0D && b[5] == 0x0A && b[6] == 0x1A && b[7] == 0x0A) {
             return "image/png";
         }
+        // GIF: GIF87a or GIF89a
+        if (b.length >= 6 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') {
+            return "image/gif";
+        }
         // WebP: RIFF....WEBP
         if (b.length >= 12
             && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
             && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
             return "image/webp";
+        }
+        // MP4: ftyp at bytes 4..7
+        if (b.length >= 8 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p') {
+            return "video/mp4";
+        }
+        // WebM / EBML: 1A 45 DF A3
+        if (b.length >= 4
+            && (b[0] & 0xFF) == 0x1A && (b[1] & 0xFF) == 0x45
+            && (b[2] & 0xFF) == 0xDF && (b[3] & 0xFF) == 0xA3) {
+            return "video/webm";
+        }
+        String ct = declaredContentType == null ? "" : declaredContentType.toLowerCase(Locale.ROOT);
+        String name = originalFilename == null ? "" : originalFilename.toLowerCase(Locale.ROOT);
+        if (b.length >= 16 && (ct.equals("video/mp4") || name.endsWith(".mp4"))) {
+            return "video/mp4";
+        }
+        if (b.length >= 16 && (ct.equals("video/webm") || name.endsWith(".webm"))) {
+            return "video/webm";
         }
         return null;
     }
@@ -159,11 +208,11 @@ public class ProductImageStorageService {
 
     private static String sanitizeFilename(String raw, String ext) {
         if (raw == null || raw.isBlank()) {
-            return "image." + ext;
+            return "media." + ext;
         }
         String base = Paths.get(raw).getFileName().toString().replaceAll("[^a-zA-Z0-9._-]", "_");
         if (base.isBlank()) {
-            return "image." + ext;
+            return "media." + ext;
         }
         return base.length() > 200 ? base.substring(0, 200) : base;
     }

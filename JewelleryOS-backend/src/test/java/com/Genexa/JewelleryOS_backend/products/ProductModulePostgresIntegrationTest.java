@@ -354,4 +354,131 @@ class ProductModulePostgresIntegrationTest {
         };
         return new MockMultipartFile("file", filename, "image/png", content);
     }
+
+    @Test
+    void supportsFirquiFieldsAutoSkuVideoMediaOrderingStatusLifecycleAndPermanentDelete() throws Exception {
+        Long p1Id = null;
+        Long p2Id = null;
+        List<String> storageKeys = new ArrayList<>();
+
+        try {
+            // 1. Auto-generate unique JW-NNN SKU when blank
+            String nextSku1 = productService.generateNextSku(principal);
+            assertTrue(nextSku1.matches("^JW-\\d{3,}$"));
+
+            ProductManagementDto draft = productService.createProduct(principal, new UpsertProductRequest(
+                null,
+                "Rogue Pearl Drop Earrings",
+                "Earrings",
+                "22K",
+                new BigDecimal("8.500"),
+                new BigDecimal("1.500"),
+                new BigDecimal("2500.00"),
+                new BigDecimal("500.00"),
+                new BigDecimal("2.50"),
+                new BigDecimal("42000.00"),
+                4,
+                1,
+                "Pearls Gone Rogue",
+                "<p><b>Handcrafted</b> freshwater pearls<script>alert(1)</script></p>",
+                "18K gold plated brass",
+                "Freshwater pearl",
+                List.of("16 inch", "adjustable"),
+                "Gold",
+                "Keep away from perfume.",
+                List.of("Hypoallergenic", "Nickel free"),
+                new BigDecimal("54999.00"),
+                new BigDecimal("62000.00"),
+                "In Stock",
+                null,
+                "pearl, earrings, statement",
+                ProductStatus.DRAFT
+            ));
+            p1Id = draft.id();
+            assertEquals(nextSku1, draft.sku());
+            assertEquals(ProductStatus.DRAFT, draft.status());
+            assertEquals("Pearls Gone Rogue", draft.collection());
+            assertEquals("18K gold plated brass", draft.material());
+            assertEquals("Freshwater pearl", draft.gemstone());
+            assertEquals(List.of("16 inch", "adjustable"), draft.measurement());
+            assertEquals("Gold", draft.color());
+            assertEquals(List.of("Hypoallergenic", "Nickel free"), draft.productDetailsHighlights());
+            assertEquals(new BigDecimal("54999.00"), draft.sellingPrice());
+            assertEquals(new BigDecimal("62000.00"), draft.comparePrice());
+            assertFalse(draft.description().contains("<script>"));
+            assertTrue(draft.description().contains("<b>Handcrafted</b>"));
+
+            // Draft must NOT show up in New Sale POS inventory list
+            Long finalP1Id = p1Id;
+            assertTrue(inventoryService.listItems(principal).stream().noneMatch(item -> item.id().equals(finalP1Id)));
+
+            // Second product gets a strictly different auto-generated SKU
+            ProductManagementDto second = productService.createProduct(principal, new UpsertProductRequest(
+                null, "Second Draft Ring", "Rings", "22K",
+                new BigDecimal("4.000"), BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("400.00"), new BigDecimal("2.00"), new BigDecimal("25000.00"),
+                2, 1, null, null, null, null, null, null, null, null,
+                new BigDecimal("31000.00"), null, "In Stock", null, null, ProductStatus.DRAFT
+            ));
+            p2Id = second.id();
+            assertNotEquals(draft.sku(), second.sku());
+
+            // 2. Upload Main image, 1 Reference image, and 2 Videos (MP4)
+            ProductImageDto mainImg = productService.uploadImage(principal, p1Id, ProductImageRole.MAIN, 0, pngFile("main.png", (byte) 31));
+            ProductImageDto refImg = productService.uploadImage(principal, p1Id, ProductImageRole.REFERENCE, 1, pngFile("ref1.png", (byte) 32));
+            ProductImageDto vid1 = productService.uploadImage(principal, p1Id, ProductImageRole.VIDEO, null, mp4File("clip1.mp4", (byte) 41));
+            ProductImageDto vid2 = productService.uploadImage(principal, p1Id, ProductImageRole.VIDEO, null, mp4File("clip2.mp4", (byte) 42));
+            assertEquals("video", vid1.mediaType());
+            assertEquals(2, productService.getProduct(principal, p1Id).videos().size());
+
+            // Reorder: swap reference to MAIN and reverse videos
+            ProductManagementDto reordered = productService.reorderMedia(
+                principal, p1Id, List.of(refImg.id(), mainImg.id(), vid2.id(), vid1.id())
+            );
+            assertEquals(refImg.id(), reordered.mainImage().id());
+            assertEquals(vid2.id(), reordered.videos().get(0).id());
+            assertEquals(vid1.id(), reordered.videos().get(1).id());
+
+            // 3. Status lifecycle: DRAFT -> PUBLISHED -> ARCHIVED -> PUBLISHED (restore) -> DRAFT (unpublish)
+            ProductManagementDto pub = productService.changeStatus(principal, p1Id, ProductStatus.PUBLISHED);
+            assertEquals(ProductStatus.PUBLISHED, pub.status());
+            assertTrue(inventoryService.listItems(principal).stream().anyMatch(item -> item.id().equals(finalP1Id)));
+
+            ProductManagementDto arch = productService.changeStatus(principal, p1Id, ProductStatus.ARCHIVED);
+            assertEquals(ProductStatus.ARCHIVED, arch.status());
+            assertFalse(arch.active());
+
+            ProductManagementDto restored = productService.changeStatus(principal, p1Id, ProductStatus.PUBLISHED);
+            assertEquals(ProductStatus.PUBLISHED, restored.status());
+            assertTrue(restored.active());
+
+            ProductManagementDto unpub = productService.changeStatus(principal, p1Id, ProductStatus.DRAFT);
+            assertEquals(ProductStatus.DRAFT, unpub.status());
+
+            // 4. Permanent delete cleans up product without historical orders
+            productImageRepository.findByOrganizationIdAndProductIdOrderBySortOrderAsc(1L, p1Id)
+                .forEach(img -> storageKeys.add(img.getStorageKey()));
+            productService.deleteProductPermanently(principal, p1Id);
+            p1Id = null;
+            assertTrue(productRepository.findById(finalP1Id).isEmpty());
+        } finally {
+            storageKeys.forEach(imageStorageService::deleteQuietly);
+            if (p1Id != null) {
+                jdbcTemplate.update("DELETE FROM inventory_movements WHERE product_id = ?", p1Id);
+                productRepository.deleteById(p1Id);
+            }
+            if (p2Id != null) {
+                jdbcTemplate.update("DELETE FROM inventory_movements WHERE product_id = ?", p2Id);
+                productRepository.deleteById(p2Id);
+            }
+        }
+    }
+
+    private static MockMultipartFile mp4File(String filename, byte uniqueByte) {
+        byte[] content = new byte[] {
+            0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2',
+            uniqueByte, (byte) (uniqueByte + 1), (byte) (uniqueByte + 2), 0x00
+        };
+        return new MockMultipartFile("file", filename, "video/mp4", content);
+    }
 }

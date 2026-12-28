@@ -70,8 +70,17 @@ public class FirquiProductSyncService {
         Product product = productRepository.findByIdAndOrganizationId(productId, organizationId)
             .orElseThrow(() -> new ResourceNotFoundException("Product not found: " + productId));
 
-        if (!product.isActive()) {
+        if (!product.isActive() || product.getStatus() == ProductStatus.ARCHIVED) {
             syncRemovalInternal(product);
+            return;
+        }
+
+        Instant now = Instant.now();
+        if (product.getStatus() == ProductStatus.DRAFT) {
+            product.setFirquiSyncStatus(FirquiSyncStatus.DRAFT);
+            product.setFirquiLastError("Product is saved as a draft. Publish it to sync with Firqui Jewels.");
+            product.setUpdatedAt(now);
+            productRepository.save(product);
             return;
         }
 
@@ -83,7 +92,6 @@ public class FirquiProductSyncService {
             .findFirst()
             .orElse(null);
 
-        Instant now = Instant.now();
         if (mainImage == null) {
             product.setFirquiSyncStatus(FirquiSyncStatus.DRAFT);
             product.setFirquiLastError("Main product image is required before publishing to Firqui Jewels.");
@@ -112,8 +120,15 @@ public class FirquiProductSyncService {
             .filter(i -> i.getImageRole() == ProductImageRole.REFERENCE)
             .map(ProductImageDto::from)
             .toList();
+        List<ProductImageDto> videos = images.stream()
+            .filter(i -> i.getImageRole() == ProductImageRole.VIDEO)
+            .map(ProductImageDto::from)
+            .toList();
 
-        BigDecimal sellingPrice = computeSellingPrice(organizationId, product);
+        BigDecimal sellingPrice = product.getSellingPrice() != null
+            ? product.getSellingPrice()
+            : computeSellingPrice(organizationId, product);
+
         FirquiProductSyncPayload payload = new FirquiProductSyncPayload(
             product.getId(),
             product.getSku(),
@@ -130,9 +145,23 @@ public class FirquiProductSyncService {
             product.getStoneCharges(),
             sellingPrice,
             product.getAvailableQty(),
-            product.isActive() && product.getAvailableQty() >= 0,
+            product.isActive() && product.getStatus() == ProductStatus.PUBLISHED && product.getAvailableQty() >= 0,
             mainImage,
-            refImages
+            refImages,
+            product.getCollection(),
+            product.getDescription(),
+            product.getMaterial(),
+            product.getGemstone(),
+            ProductRichTextSanitizer.fromJsonArray(product.getMeasurementsJson()),
+            product.getColor(),
+            product.getProductDetailsDescription(),
+            ProductRichTextSanitizer.fromJsonArray(product.getHighlightsJson()),
+            product.getComparePrice(),
+            product.getAvailability(),
+            product.getRestockDate(),
+            product.getTags(),
+            product.getStatus(),
+            videos
         );
 
         try {
