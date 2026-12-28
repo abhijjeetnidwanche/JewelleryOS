@@ -13,6 +13,14 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
 
     List<Product> findByOrganizationIdAndBranchIdAndActiveTrueOrderBySkuAsc(Long organizationId, Long branchId);
 
+    List<Product> findByOrganizationIdAndBranchIdOrderBySkuAsc(Long organizationId, Long branchId);
+
+    List<Product> findByOrganizationIdAndBranchIdAndStatusOrderBySkuAsc(
+        Long organizationId,
+        Long branchId,
+        ProductStatus status
+    );
+
     Optional<Product> findByIdAndOrganizationIdAndBranchIdAndActiveTrue(Long id, Long organizationId, Long branchId);
 
     Optional<Product> findByIdAndOrganizationIdAndActiveTrue(Long id, Long organizationId);
@@ -24,6 +32,25 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
     Optional<Product> findByOrganizationIdAndSkuIgnoreCase(Long organizationId, String sku);
 
     Optional<Product> findByOrganizationIdAndSkuIgnoreCaseAndActiveTrue(Long organizationId, String sku);
+
+    boolean existsByOrganizationIdAndSkuIgnoreCase(Long organizationId, String sku);
+
+    @Query("SELECT p.sku FROM Product p WHERE p.organizationId = :orgId")
+    List<String> findAllSkusByOrganizationId(@Param("orgId") Long organizationId);
+
+    @Query("""
+        SELECT DISTINCT p.category FROM Product p
+        WHERE p.organizationId = :orgId AND p.category IS NOT NULL AND TRIM(p.category) <> ''
+        ORDER BY p.category ASC
+        """)
+    List<String> findDistinctCategories(@Param("orgId") Long organizationId);
+
+    @Query("""
+        SELECT DISTINCT p.collection FROM Product p
+        WHERE p.organizationId = :orgId AND p.collection IS NOT NULL AND TRIM(p.collection) <> ''
+        ORDER BY p.collection ASC
+        """)
+    List<String> findDistinctCollections(@Param("orgId") Long organizationId);
 
     List<Product> findByOrganizationIdAndFirquiSyncStatusIn(
         Long organizationId,
@@ -70,8 +97,30 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
           AND (LOWER(p.sku) LIKE LOWER(CONCAT('%', :q, '%'))
                OR LOWER(COALESCE(p.barcode, '')) LIKE LOWER(CONCAT('%', :q, '%'))
                OR LOWER(p.name) LIKE LOWER(CONCAT('%', :q, '%'))
-               OR LOWER(COALESCE(p.category, '')) LIKE LOWER(CONCAT('%', :q, '%')))
+               OR LOWER(COALESCE(p.category, '')) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(COALESCE(p.collection, '')) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(COALESCE(p.tags, '')) LIKE LOWER(CONCAT('%', :q, '%')))
         ORDER BY p.sku ASC
         """)
     List<Product> search(@Param("orgId") Long organizationId, @Param("branchId") Long branchId, @Param("q") String query);
+
+    @Query("""
+        SELECT p FROM Product p
+        WHERE p.organizationId = :orgId AND p.branchId = :branchId
+          AND (:status IS NULL OR p.status = :status)
+          AND (:q = ''
+               OR LOWER(p.sku) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(COALESCE(p.barcode, '')) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(p.name) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(COALESCE(p.category, '')) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(COALESCE(p.collection, '')) LIKE LOWER(CONCAT('%', :q, '%'))
+               OR LOWER(COALESCE(p.tags, '')) LIKE LOWER(CONCAT('%', :q, '%')))
+        ORDER BY p.sku ASC
+        """)
+    List<Product> searchAnyState(
+        @Param("orgId") Long organizationId,
+        @Param("branchId") Long branchId,
+        @Param("status") ProductStatus status,
+        @Param("q") String query
+    );
 }

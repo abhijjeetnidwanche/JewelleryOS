@@ -1,18 +1,23 @@
 package com.Genexa.JewelleryOS_backend.products;
 
 import com.Genexa.JewelleryOS_backend.common.ApiError;
+import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.CatalogOptionsDto;
+import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.NextSkuResponse;
 import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.ProductImageDto;
 import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.ProductManagementDto;
 import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.ReceiveStockRequest;
 import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.RemoveProductResponse;
+import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.ReorderMediaRequest;
+import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.SkuValidationResponse;
+import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.UpdateStatusRequest;
 import com.Genexa.JewelleryOS_backend.products.ProductManagementDtos.UpsertProductRequest;
-import java.util.Map;
 import com.Genexa.JewelleryOS_backend.products.ProductService.LoadedImageResource;
 import com.Genexa.JewelleryOS_backend.security.AuthService;
 import com.Genexa.JewelleryOS_backend.security.TenantPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
@@ -39,9 +44,36 @@ public class ProductController {
     }
 
     @GetMapping
-    public List<ProductManagementDto> list(@RequestParam(name = "q", defaultValue = "") String query) {
+    public List<ProductManagementDto> list(
+        @RequestParam(name = "q", defaultValue = "") String query,
+        @RequestParam(name = "status", required = false) String status
+    ) {
         TenantPrincipal principal = AuthService.requirePrincipal();
-        return productService.listProducts(principal, query);
+        if (status == null || status.isBlank()) {
+            return productService.listProducts(principal, query);
+        }
+        return productService.listProducts(principal, query, status);
+    }
+
+    @GetMapping("/next-sku")
+    public NextSkuResponse nextSku() {
+        TenantPrincipal principal = AuthService.requirePrincipal();
+        return new NextSkuResponse(productService.generateNextSku(principal));
+    }
+
+    @GetMapping("/validate-sku")
+    public SkuValidationResponse validateSku(
+        @RequestParam(name = "sku") String sku,
+        @RequestParam(name = "excludeId", required = false) Long excludeId
+    ) {
+        TenantPrincipal principal = AuthService.requirePrincipal();
+        return productService.validateSku(principal, sku, excludeId);
+    }
+
+    @GetMapping("/catalog-options")
+    public CatalogOptionsDto catalogOptions() {
+        TenantPrincipal principal = AuthService.requirePrincipal();
+        return productService.getCatalogOptions(principal);
     }
 
     @GetMapping("/{id}")
@@ -61,6 +93,14 @@ public class ProductController {
     public ProductManagementDto update(@PathVariable Long id, @Valid @RequestBody UpsertProductRequest request) {
         TenantPrincipal principal = AuthService.requirePrincipal();
         ProductManagementDto updated = productService.updateProduct(principal, id, request);
+        firquiProductSyncService.trySync(principal.organizationId(), updated.id());
+        return productService.getProduct(principal, updated.id());
+    }
+
+    @PatchMapping("/{id}/status")
+    public ProductManagementDto updateStatus(@PathVariable Long id, @Valid @RequestBody UpdateStatusRequest request) {
+        TenantPrincipal principal = AuthService.requirePrincipal();
+        ProductManagementDto updated = productService.changeStatus(principal, id, request.status());
         firquiProductSyncService.trySync(principal.organizationId(), updated.id());
         return productService.getProduct(principal, updated.id());
     }
@@ -85,6 +125,14 @@ public class ProductController {
         ProductImageDto saved = productService.uploadImage(principal, id, role, slot, file);
         firquiProductSyncService.trySync(principal.organizationId(), id);
         return saved;
+    }
+
+    @PutMapping("/{id}/media/reorder")
+    public ProductManagementDto reorderMedia(@PathVariable Long id, @Valid @RequestBody ReorderMediaRequest request) {
+        TenantPrincipal principal = AuthService.requirePrincipal();
+        ProductManagementDto updated = productService.reorderMedia(principal, id, request.mediaIds());
+        firquiProductSyncService.trySync(principal.organizationId(), id);
+        return updated;
     }
 
     @DeleteMapping("/{id}/images/{imageId}")
@@ -113,6 +161,12 @@ public class ProductController {
         return removed;
     }
 
+    @DeleteMapping("/{id}/permanent")
+    public Map<String, Object> deletePermanently(@PathVariable Long id) {
+        TenantPrincipal principal = AuthService.requirePrincipal();
+        return productService.deleteProductPermanently(principal, id);
+    }
+
     @PostMapping("/firqui/retry-pending")
     public Map<String, Integer> retryPendingFirquiSyncs() {
         TenantPrincipal principal = AuthService.requirePrincipal();
@@ -135,8 +189,8 @@ public class ProductController {
         return ResponseEntity.badRequest().body(ApiError.of(
             HttpStatus.BAD_REQUEST.value(),
             "Bad Request",
-            "IMAGE_TOO_LARGE",
-            "Uploaded image exceeds the maximum allowed size of 5 MB.",
+            "MEDIA_TOO_LARGE",
+            "Uploaded media exceeds the maximum allowed size (5 MB for images, 50 MB for videos).",
             req.getRequestURI()
         ));
     }

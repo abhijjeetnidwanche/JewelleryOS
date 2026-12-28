@@ -17,10 +17,29 @@ public final class ProductManagementDtos {
         String contentType,
         Long fileSizeBytes,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        String mediaType
     ) {
+        public ProductImageDto(
+            Long id,
+            ProductImageRole role,
+            Integer sortOrder,
+            String url,
+            String originalFilename,
+            String contentType,
+            Long fileSizeBytes,
+            Instant createdAt,
+            Instant updatedAt
+        ) {
+            this(id, role, sortOrder, url, originalFilename, contentType, fileSizeBytes, createdAt, updatedAt,
+                contentType != null && contentType.startsWith("video/") ? "video" : "image");
+        }
+
         public static ProductImageDto from(ProductImage img) {
             String ver = img.getUpdatedAt() != null ? "?v=" + img.getUpdatedAt().toEpochMilli() : "";
+            String mt = img.getMediaType() != null && !img.getMediaType().isBlank()
+                ? img.getMediaType()
+                : (img.getContentType() != null && img.getContentType().startsWith("video/") ? "video" : "image");
             return new ProductImageDto(
                 img.getId(),
                 img.getImageRole(),
@@ -30,7 +49,8 @@ public final class ProductManagementDtos {
                 img.getContentType(),
                 img.getFileSizeBytes(),
                 img.getCreatedAt(),
-                img.getUpdatedAt()
+                img.getUpdatedAt(),
+                mt
             );
         }
     }
@@ -61,16 +81,71 @@ public final class ProductManagementDtos {
         String firquiLastError,
         Integer firquiSyncAttempts,
         Instant createdAt,
-        Instant updatedAt
-    ) {}
+        Instant updatedAt,
+        String collection,
+        String description,
+        String material,
+        String gemstone,
+        List<String> measurement,
+        String color,
+        String productDetailsDescription,
+        List<String> productDetailsHighlights,
+        BigDecimal comparePrice,
+        BigDecimal calculatedSellingPrice,
+        String availability,
+        String restockDate,
+        String tags,
+        ProductStatus status,
+        boolean active,
+        Instant archivedAt,
+        List<ProductImageDto> videos
+    ) {
+        public ProductManagementDto(
+            Long id,
+            String sku,
+            String name,
+            String category,
+            String metalType,
+            String purityCode,
+            BigDecimal grossWeight,
+            BigDecimal stoneWeight,
+            BigDecimal netWeight,
+            BigDecimal stoneCharges,
+            BigDecimal makingChargePerGram,
+            BigDecimal wastagePercent,
+            BigDecimal costPrice,
+            Integer availableQty,
+            Integer reorderLevel,
+            BigDecimal goldRate,
+            BigDecimal sellingPrice,
+            ProductImageDto mainImage,
+            List<ProductImageDto> referenceImages,
+            String firquiProductId,
+            FirquiSyncStatus firquiSyncStatus,
+            Instant firquiLastSyncedAt,
+            String firquiLastError,
+            Integer firquiSyncAttempts,
+            Instant createdAt,
+            Instant updatedAt
+        ) {
+            this(
+                id, sku, name, category, metalType, purityCode,
+                grossWeight, stoneWeight, netWeight, stoneCharges, makingChargePerGram, wastagePercent, costPrice,
+                availableQty, reorderLevel, goldRate, sellingPrice, mainImage, referenceImages,
+                firquiProductId, firquiSyncStatus, firquiLastSyncedAt, firquiLastError, firquiSyncAttempts,
+                createdAt, updatedAt,
+                null, null, null, null, List.of(), null, null, List.of(),
+                null, sellingPrice, "In Stock", null, null, ProductStatus.PUBLISHED, true, null, List.of()
+            );
+        }
+    }
 
     public record UpsertProductRequest(
-        @NotBlank(message = "SKU is required")
         @Size(max = 60, message = "SKU must be at most 60 characters")
         String sku,
 
         @NotBlank(message = "Item name is required")
-        @Size(max = 180, message = "Item name must be at most 180 characters")
+        @Size(min = 2, max = 180, message = "Item name must be between 2 and 180 characters")
         String name,
 
         @Size(max = 80, message = "Category must be at most 80 characters")
@@ -111,8 +186,69 @@ public final class ProductManagementDtos {
 
         @NotNull(message = "Reorder point is required")
         @Min(value = 0, message = "Reorder point cannot be negative")
-        Integer reorderLevel
-    ) {}
+        Integer reorderLevel,
+
+        @Size(max = 120, message = "Collection must be at most 120 characters")
+        String collection,
+
+        @Size(max = 20000, message = "Description is too long")
+        String description,
+
+        @Size(max = 200, message = "Material must be at most 200 characters")
+        String material,
+
+        @Size(max = 200, message = "Gemstone must be at most 200 characters")
+        String gemstone,
+
+        List<String> measurement,
+
+        @Size(max = 200, message = "Color must be at most 200 characters")
+        String color,
+
+        @Size(max = 20000, message = "Product details are too long")
+        String productDetailsDescription,
+
+        List<String> productDetailsHighlights,
+
+        @DecimalMin(value = "0.00", message = "Selling price cannot be negative")
+        BigDecimal sellingPrice,
+
+        @DecimalMin(value = "0.00", message = "Compare-at price cannot be negative")
+        BigDecimal comparePrice,
+
+        @Size(max = 30)
+        String availability,
+
+        @Size(max = 20)
+        String restockDate,
+
+        @Size(max = 500, message = "Tags must be at most 500 characters")
+        String tags,
+
+        ProductStatus status
+    ) {
+        public UpsertProductRequest(
+            String sku,
+            String name,
+            String category,
+            String purityCode,
+            BigDecimal grossWeight,
+            BigDecimal stoneWeight,
+            BigDecimal stoneCharges,
+            BigDecimal makingChargePerGram,
+            BigDecimal wastagePercent,
+            BigDecimal costPrice,
+            Integer availableQty,
+            Integer reorderLevel
+        ) {
+            this(
+                sku, name, category, purityCode, grossWeight, stoneWeight, stoneCharges,
+                makingChargePerGram, wastagePercent, costPrice, availableQty, reorderLevel,
+                null, null, null, null, null, null, null, null,
+                null, null, "In Stock", null, null, ProductStatus.PUBLISHED
+            );
+        }
+    }
 
     public record ReceiveStockRequest(
         @NotNull(message = "Quantity is required")
@@ -133,5 +269,29 @@ public final class ProductManagementDtos {
         String firquiProductId,
         String firquiLastError,
         boolean historicalRecordsPreserved
+    ) {}
+
+    public record NextSkuResponse(String sku) {}
+
+    public record SkuValidationResponse(
+        String sku,
+        boolean valid,
+        boolean available,
+        String message
+    ) {}
+
+    public record UpdateStatusRequest(
+        @NotNull(message = "Status is required")
+        ProductStatus status
+    ) {}
+
+    public record ReorderMediaRequest(
+        @NotNull(message = "Media IDs are required")
+        List<Long> mediaIds
+    ) {}
+
+    public record CatalogOptionsDto(
+        List<String> categories,
+        List<String> collections
     ) {}
 }
